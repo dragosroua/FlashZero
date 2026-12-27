@@ -12,6 +12,12 @@
 #include <string_view>
 #include <vector>
 
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 constexpr int default_context = 128;
 constexpr int batch_size = 8;
 
@@ -35,10 +41,10 @@ static bool parse_int(std::string_view argument, int & value) {
 }
 
 static void usage(const char * program) {
-    std::fprintf(stderr, "Usage: %s MODEL.gguf PROMPT [TOKENS] [--ctx-size N] [--text]\n", program);
+    std::fprintf(stderr, "Usage: %s MODEL.gguf PROMPT [TOKENS] [--ctx-size N] [--text|--token-ids]\n", program);
     std::fprintf(stderr, "       %s MODEL.gguf PROMPT --verify-serial|--verify-batch TOKEN_ID... [--ctx-size N]\n", program);
     std::fprintf(stderr, "Verification writes raw float32 logits to stdout and metrics to stderr.\n");
-    std::fprintf(stderr, "Greedy token IDs on stdout by default. --text streams the continuation. Default context: %d. Prompt batch: %d. Default output: 1 token.\n", default_context, batch_size);
+    std::fprintf(stderr, "Terminal output streams text. Redirected output contains token IDs by default. Default context: %d. Prompt batch: %d. Default output: 1 token.\n", default_context, batch_size);
 }
 
 static int run(const char * path, std::string_view prompt, int n_predict, int context, bool text,
@@ -234,10 +240,17 @@ int main(int argc, char ** argv) {
 
     int context = default_context;
     bool context_set = false;
-    bool text = false;
+    bool format_set = false;
+#if defined(_WIN32)
+    bool text = _isatty(_fileno(stdout));
+#else
+    bool text = isatty(STDOUT_FILENO);
+#endif
     while (argc > 3) {
-        if (std::string_view(argv[argc - 1]) == "--text" && !text) {
-            text = true;
+        const std::string_view last(argv[argc - 1]);
+        if (!format_set && (last == "--text" || last == "--token-ids")) {
+            text = last == "--text";
+            format_set = true;
             --argc;
         } else if (argc >= 5 && std::string_view(argv[argc - 2]) == "--ctx-size" && !context_set) {
             if (!parse_int(argv[argc - 1], context) || context < 1) {
@@ -258,7 +271,7 @@ int main(int argc, char ** argv) {
         const std::string_view mode(argv[3]);
         batched = mode == "--verify-batch";
         if (batched || mode == "--verify-serial") {
-            if (text || argc < 5 || argc > 4 + batch_size) {
+            if (format_set || argc < 5 || argc > 4 + batch_size) {
                 usage(argv[0]);
                 return 2;
             }

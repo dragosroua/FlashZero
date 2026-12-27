@@ -1,6 +1,6 @@
 # FlashZero
 
-FlashZero uses llama.cpp's CPU backend and demand-paged GGUF mappings on the original Raspberry Pi Zero. The standalone `llama-pi-zero` program prints one greedy token ID per line, including an end-of-generation token if reached. Native llama.cpp logs and timings go to stderr.
+FlashZero uses llama.cpp's CPU backend and demand-paged GGUF mappings on the original Raspberry Pi Zero. The standalone `llama-pi-zero` program streams decoded text in a terminal and emits one greedy token ID per line when stdout is redirected, including an end-of-generation token if reached. Native llama.cpp logs and timings go to stderr.
 
 The runner uses one CPU thread, a 128-token default context and prompt microbatches of eight. It enables `LLAMA_OOC=1`, which disables eager mmap prefetch while allowing normal kernel read-ahead. The runner explicitly selects mmap and disables extra weight buffer types used for repacking.
 
@@ -70,11 +70,11 @@ used this quantization on the original Pi Zero.
 
 ```sh
 model="$HOME/model/LFM3-1.7B-Q4_K_M.gguf"
-./llama-pi-zero "$model" 'The capital of France is' 1 --text
+./llama-pi-zero "$model" 'The capital of France is' 1
 ```
 
-This prints the generated continuation, ` Paris`. Omit `--text` for the
-numeric token ID `4741`. Standard error carries the timing and mapping logs.
+This prints the generated continuation, ` Paris`. Use `--token-ids` for numeric output in a terminal, or `--text` to force
+decoded text when redirecting stdout. The first token ID is `4741`. Standard error carries the timing and mapping logs.
 Use the same model file and prompt when comparing hardware.
 
 Check `swapon --show` before a swap-free run. If swap is enabled, use a
