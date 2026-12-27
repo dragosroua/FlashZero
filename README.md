@@ -1,4 +1,19 @@
-# llama.cpp
+# FlashZero
+
+FlashZero is a llama.cpp fork for running GGUF models on low-memory Linux
+boards. On an original 512 MB Raspberry Pi Zero, it ran Liquid AI's
+LFM3-1.7B Q4_K_M model from a file-backed mapping with swap disabled.
+
+- [Build and run FlashZero](examples/pi-zero/README.md)
+- [Measured results for the Pi Zero and Pi 4](examples/pi-zero/BENCHMARKS.md)
+
+The standalone runner supports greedy text generation and a fixed-token
+verification benchmark. On the original Pi Zero, batching three positions
+reduced verification time from about 160 to 105 seconds and storage reads
+from about 3.29 to 1.10 GB in one run pair. See the benchmark notes for the
+test conditions and outstanding validation.
+
+## Upstream llama.cpp
 
 ![llama.cpp](https://raw.githubusercontent.com/ggml-org/llama-brand/refs/heads/master/logo/svg/cover/llama-cpp/cover-llama-cpp-dark.svg)
 

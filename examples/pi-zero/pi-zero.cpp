@@ -4,10 +4,11 @@
 #include <charconv>
 #include <chrono>
 #include <cinttypes>
-#include <fstream>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <limits>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -34,13 +35,13 @@ static bool parse_int(std::string_view argument, int & value) {
 }
 
 static void usage(const char * program) {
-    std::fprintf(stderr, "Usage: %s MODEL.gguf PROMPT [TOKENS] [--ctx-size N]\n", program);
+    std::fprintf(stderr, "Usage: %s MODEL.gguf PROMPT [TOKENS] [--ctx-size N] [--text]\n", program);
     std::fprintf(stderr, "       %s MODEL.gguf PROMPT --verify-serial|--verify-batch TOKEN_ID... [--ctx-size N]\n", program);
     std::fprintf(stderr, "Verification writes raw float32 logits to stdout and metrics to stderr.\n");
-    std::fprintf(stderr, "Greedy token IDs on stdout. Default context: %d. Prompt batch: %d. Default output: 1 token.\n", default_context, batch_size);
+    std::fprintf(stderr, "Greedy token IDs on stdout by default. --text streams the continuation. Default context: %d. Prompt batch: %d. Default output: 1 token.\n", default_context, batch_size);
 }
 
-static int run(const char * path, std::string_view prompt, int n_predict, int context,
+static int run(const char * path, std::string_view prompt, int n_predict, int context, bool text,
         const std::vector<llama_token> & verification, bool batched) {
     if (!llama_supports_mmap()) {
         std::fprintf(stderr, "This build does not support mapped model files.\n");
@@ -180,11 +181,32 @@ static int run(const char * path, std::string_view prompt, int n_predict, int co
         return 0;
     }
 
+    std::vector<char> piece;
+    if (text) {
+        piece.resize(128);
+    }
     for (int i = 0; i < n_predict; ++i) {
         const llama_token token = llama_sampler_sample(sampler.get(), ctx.get(), -1);
-        std::printf("%d\n", token);
-        std::fflush(stdout);
-        if (llama_vocab_is_eog(vocab, token) || i + 1 == n_predict) {
+        const bool ended = llama_vocab_is_eog(vocab, token);
+        if (!text) {
+            if (std::printf("%d\n", token) < 0) {
+                return 1;
+            }
+        } else if (!ended) {
+            int length = llama_token_to_piece(vocab, token, piece.data(), piece.size(), 0, false);
+            if (length < 0 && length != std::numeric_limits<int>::min()) {
+                piece.resize(-length);
+                length = llama_token_to_piece(vocab, token, piece.data(), piece.size(), 0, false);
+            }
+            if (length < 0 || std::fwrite(piece.data(), 1, length, stdout) != static_cast<size_t>(length)) {
+                std::fprintf(stderr, "Could not write generated text.\n");
+                return 1;
+            }
+        }
+        if (std::fflush(stdout) != 0) {
+            return 1;
+        }
+        if (ended || i + 1 == n_predict) {
             break;
         }
         if (!decode(&token, 1, n_prompt + i, true)) {
@@ -192,6 +214,9 @@ static int run(const char * path, std::string_view prompt, int n_predict, int co
         }
     }
 
+    if (text && (std::putchar('\n') == EOF || std::fflush(stdout) != 0)) {
+        return 1;
+    }
     llama_perf_context_print(ctx.get());
     return 0;
 }
@@ -208,12 +233,22 @@ int main(int argc, char ** argv) {
     }
 
     int context = default_context;
-    if (argc >= 5 && std::string_view(argv[argc - 2]) == "--ctx-size") {
-        if (!parse_int(argv[argc - 1], context) || context < 1) {
-            std::fprintf(stderr, "--ctx-size expects a positive integer.\n");
-            return 2;
+    bool context_set = false;
+    bool text = false;
+    while (argc > 3) {
+        if (std::string_view(argv[argc - 1]) == "--text" && !text) {
+            text = true;
+            --argc;
+        } else if (argc >= 5 && std::string_view(argv[argc - 2]) == "--ctx-size" && !context_set) {
+            if (!parse_int(argv[argc - 1], context) || context < 1) {
+                std::fprintf(stderr, "--ctx-size expects a positive integer.\n");
+                return 2;
+            }
+            context_set = true;
+            argc -= 2;
+        } else {
+            break;
         }
-        argc -= 2;
     }
 
     int n_predict = 1;
@@ -223,7 +258,7 @@ int main(int argc, char ** argv) {
         const std::string_view mode(argv[3]);
         batched = mode == "--verify-batch";
         if (batched || mode == "--verify-serial") {
-            if (argc < 5 || argc > 4 + batch_size) {
+            if (text || argc < 5 || argc > 4 + batch_size) {
                 usage(argv[0]);
                 return 2;
             }
@@ -252,7 +287,7 @@ int main(int argc, char ** argv) {
     }
 
     llama_backend_init();
-    const int result = run(argv[1], argv[2], n_predict, context, verification, batched);
+    const int result = run(argv[1], argv[2], n_predict, context, text, verification, batched);
     llama_backend_free();
     return result;
 }

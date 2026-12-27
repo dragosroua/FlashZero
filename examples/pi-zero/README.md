@@ -62,32 +62,26 @@ docker run --rm --platform linux/amd64 \
 
 Check for an ELF32 ARM executable with ARMv6 or ARMv6KZ attributes, VFP register arguments and no Advanced SIMD requirement. Copy the executable to the Pi and run `./llama-pi-zero --help` to check the actual runtime ABI.
 
-## First-token experiment
+## Run on the Pi
 
-Build a CPU reference on the host using the same checkout.
-
-```sh
-cmake -S . -B build-flashzero-host -G Ninja -C cmake/pi-zero-cache.cmake
-cmake --build build-flashzero-host --target llama-pi-zero -j 4
-
-./build-flashzero-host/bin/llama-pi-zero \
-  LFM3-1.7B-QAD-Q4_0.gguf 'The capital of France is' 1 > host.tokens
-```
-
-On the Pi, use the same GGUF and prompt. A small decoder-only GGUF can serve as an initial hardware smoke test.
+Download [Liquid AI's LFM3-1.7B Q4_K_M GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/main/LFM3-1.7B-Q4_K_M.gguf)
+and place it under `~/model` on the board. The verified swap-free baseline
+used this quantization on the original Pi Zero.
 
 ```sh
-uname -m
-getconf LONG_BIT
-free -m
-swapon --show
-/usr/bin/time -v ./llama-pi-zero \
-  LFM3-1.7B-QAD-Q4_0.gguf 'The capital of France is' 1 > pi.tokens 2> pi.log
+model="$HOME/model/LFM3-1.7B-Q4_K_M.gguf"
+./llama-pi-zero "$model" 'The capital of France is' 1 --text
 ```
 
-Copy `pi.tokens` back to the host and run `diff -u host.tokens pi.tokens`. Check `pi.log` for the CPU-mapped model buffer, peak RSS and major page faults. To inspect physical reads and mapping residency while inference runs, use `/proc/PID/io` and `/proc/PID/smaps`. `VmSwap` in `/proc/PID/status` shows the process's swapped anonymous memory. Record these while the runner is active.
+This prints the generated continuation, ` Paris`. Omit `--text` for the
+numeric token ID `4741`. Standard error carries the timing and mapping logs.
+Use the same model file and prompt when comparing hardware.
 
-The first hardware milestone requires token agreement, file-backed weights and inference without anonymous-memory swap. Use the QAD Q4_0 model for the hardware measurement.
+Check `swapon --show` before a swap-free run. If swap is enabled, use a
+dedicated test board with enough available memory before disabling swap.
+While inference is running, sample `VmRSS` and `VmSwap` in
+`/proc/PID/status`. See [hardware results](BENCHMARKS.md) for the recorded
+baseline.
 
 ## Serial versus batched verification
 
@@ -98,7 +92,7 @@ after prompt prefill.
 
 ```sh
 for mode in serial batch; do
-  ./llama-pi-zero LFM3-1.7B-Q4_K_M.gguf 'The capital of France is' \
+  ./llama-pi-zero "$HOME/model/LFM3-1.7B-Q4_K_M.gguf" 'The capital of France is' \
     "--verify-$mode" 4741 20 309 > "$mode.f32" 2> "$mode.log" || break
   grep '^verification_' "$mode.log"
 done
@@ -111,22 +105,12 @@ reverse order with the same swap and storage settings to check whether the
 result depends on run order.
 
 The `.f32` files contain one native-endian float32 logit per vocabulary entry
-for each input position, in order. To report the largest absolute difference
-per position on the Pi or another little-endian machine:
+for each input position. From the repository root, run the comparison tool on
+the machine that wrote the files or on a machine with the same byte order:
 
 ```sh
-python3 - <<'PY'
-from array import array
-from pathlib import Path
-
-serial, batch = (array("f", Path(f"{mode}.f32").read_bytes()) for mode in ("serial", "batch"))
-vocab = 128000
-if len(serial) != len(batch) or len(serial) != 3 * vocab:
-    raise SystemExit("Expected three complete rows of LFM3-1.7B logits per run.")
-for row in range(3):
-    start = row * vocab
-    end = start + vocab
-    delta = max(abs(a - b) for a, b in zip(serial[start:end], batch[start:end]))
-    print(f"position {row + 1}: max absolute logit difference = {delta:.8g}")
-PY
+python3 examples/pi-zero/compare-logits.py serial.f32 batch.f32
 ```
+
+The tool prints the greedy ID from each run and the maximum absolute logit
+difference per position. It exits with status 1 if any greedy IDs differ.
