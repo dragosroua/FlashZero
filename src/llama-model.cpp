@@ -1998,7 +1998,12 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
 
     load_prec_policy(ml);
 
-    ml.init_mappings(true, use_mlock ? &pimpl->mlock_mmaps : nullptr);
+    const char * ooc = std::getenv("LLAMA_OOC");
+    const bool prefetch = !(ooc && std::string(ooc) == "1");
+    if (ml.use_mmap && !prefetch) {
+        LLAMA_LOG_INFO("%s: eager mmap prefetch disabled (LLAMA_OOC=1)\n", __func__);
+    }
+    ml.init_mappings(prefetch, use_mlock ? &pimpl->mlock_mmaps : nullptr);
     pimpl->mappings.reserve(ml.mappings.size());
 
     // create the backend buffers

@@ -1,0 +1,15 @@
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR arm)
+set(CMAKE_C_COMPILER zig cc)
+set(CMAKE_CXX_COMPILER zig c++)
+set(CMAKE_C_FLAGS_INIT "-target arm-linux-musleabihf -mcpu=arm1176jzf_s -D_FILE_OFFSET_BITS=64")
+set(CMAKE_CXX_FLAGS_INIT "-target arm-linux-musleabihf -mcpu=arm1176jzf_s -D_FILE_OFFSET_BITS=64")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-static")
+
+# Use ELF-aware archive tools when building on macOS.
+find_program(_pi_zero_zig zig REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+foreach(_lang IN ITEMS C CXX)
+    set(CMAKE_${_lang}_ARCHIVE_CREATE "\"${_pi_zero_zig}\" ar qc <TARGET> <LINK_FLAGS> <OBJECTS>")
+    set(CMAKE_${_lang}_ARCHIVE_APPEND "\"${_pi_zero_zig}\" ar q <TARGET> <LINK_FLAGS> <OBJECTS>")
+    set(CMAKE_${_lang}_ARCHIVE_FINISH "\"${_pi_zero_zig}\" ranlib <TARGET>")
+endforeach()
